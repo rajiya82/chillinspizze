@@ -10,9 +10,9 @@ type Item = { protein: Priced; quantity: number };
 
 export const mealPrice = (menu: Priced, protein: Priced) => menu.price_cents + protein.price_cents;
 
-/** "S$15.00", or "From S$9.00" when the protein changes the price. */
-export function fromPrice(menu: Priced & { menu_proteins: Priced[] }): string {
-  const prices = menu.menu_proteins.map((protein) => mealPrice(menu, protein));
+/** "S$15.00", or "From S$9.00" when the protein or the region changes the price. */
+export function fromPrice(...menus: (Priced & { menu_proteins: Priced[] })[]): string {
+  const prices = menus.flatMap((menu) => menu.menu_proteins.map((protein) => mealPrice(menu, protein)));
   const lowest = Math.min(...prices);
   return `${Math.max(...prices) > lowest ? 'From ' : ''}${formatPrice(lowest)}`;
 }
@@ -32,5 +32,5 @@ export function addressProblem(
   address: { region: Region },
 ): string | null {
   if (!menu.region || menu.region === address.region) return null;
-  return `${menuName} is for the ${menu.region} region only, and this address is in ${address.region}. Please choose another address.`;
+  return `${menuName} is for the ${menu.region} region only, and this address is in ${address.region}. Choose or add an address in ${menu.region}.`;
 }

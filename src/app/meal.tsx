@@ -18,8 +18,8 @@ import { MenuPhoto } from '@/components/Photos';
 import { ProteinPicker } from '@/components/ProteinPicker';
 import { FormError, TextField } from '@/components/TextField';
 import { addToCart, useCart } from '@/lib/cart';
-import { formatDeadline, formatPrice, menuDay, menuTitle } from '@/lib/menuRules';
-import { getOpenMenu, type OpenMenu } from '@/lib/menus';
+import { formatDeadline, formatPrice, groupByDay, ISLAND_WIDE, menuDay, menuTitle } from '@/lib/menuRules';
+import { listOpenMenus, type OpenMenu } from '@/lib/menus';
 import { countMeals, fromPrice, MAX_MEALS, MAX_NOTE, mealPrice } from '@/lib/orderRules';
 import { useRefresh } from '@/lib/useRefresh';
 import { useStillOpen } from '@/lib/useStillOpen';
@@ -29,21 +29,22 @@ const goBack = () => (router.canGoBack() ? router.back() : router.replace('/home
 
 export default function MealScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const [loaded, setLoaded] = useState<OpenMenu[]>();
+  // This menu and the ones for other regions on the same day.
+  const sameDay = groupByDay(useStillOpen(loaded)).find((menus) => menus.some((option) => option.id === id));
   // Undefined while loading, null once the menu has closed.
-  const [loaded, setMenu] = useState<OpenMenu | null>();
-  const [stillOpen] = useStillOpen(loaded && [loaded]);
-  const menu = loaded && (stillOpen ?? null);
+  const menu = loaded && (sameDay?.find((option) => option.id === id) ?? null);
   const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setMenu(id ? await getOpenMenu(id) : null);
+      setLoaded(await listOpenMenus());
       setFailed(false);
     } catch (error) {
       console.warn('Could not load the menu', error);
       setFailed(true);
     }
-  }, [id]);
+  }, []);
   useRefresh(load);
 
   return (
@@ -63,7 +64,7 @@ export default function MealScreen() {
           </View>
 
           {menu ? (
-            <MealForm key={menu.id} menu={menu} />
+            <MealForm key={menu.id} menu={menu} sameDay={sameDay ?? [menu]} />
           ) : failed ? (
             <View>
               <Text style={styles.message}>
@@ -84,7 +85,7 @@ export default function MealScreen() {
   );
 }
 
-function MealForm({ menu }: { menu: OpenMenu }) {
+function MealForm({ menu, sameDay }: { menu: OpenMenu; sameDay: OpenMenu[] }) {
   const cart = useCart();
   const isLunch = menu.kind === 'lunch';
   const [proteinId, setProteinId] = useState<string>();
@@ -92,10 +93,11 @@ function MealForm({ menu }: { menu: OpenMenu }) {
   const [note, setNote] = useState('');
   const [error, setError] = useState<string>();
 
-  // Lamprais only comes with chicken, so there is nothing to choose.
-  const protein = isLunch
-    ? menu.menu_proteins.find((option) => option.id === proteinId)
-    : menu.menu_proteins[0];
+  // With only one protein, like the chicken in lamprais, there is nothing to choose.
+  const onlyOne = menu.menu_proteins.length === 1;
+  const protein = onlyOne
+    ? menu.menu_proteins[0]
+    : menu.menu_proteins.find((option) => option.id === proteinId);
   const inThisCart = cart.menu?.id === menu.id ? countMeals(cart.items) : 0;
 
   function add() {
@@ -142,8 +144,29 @@ function MealForm({ menu }: { menu: OpenMenu }) {
       <Text accessibilityRole="header" style={styles.title}>
         {menuTitle(menu.kind, menu.delivery_date)}, {menuDay(menu.kind, menu.delivery_date)}
       </Text>
+      {sameDay.length > 1 && (
+        <>
+          <Text style={styles.regionLabel}>Choose your region:</Text>
+          <View accessibilityRole="radiogroup" style={styles.regions}>
+            {sameDay.map(({ id, region }) => {
+              const selected = id === menu.id;
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  onPress={() => router.setParams({ id })}
+                  style={[styles.region, selected && styles.tagRegion]}
+                >
+                  <Text style={[styles.regionText, selected && styles.regionTextSelected]}>{region ?? ISLAND_WIDE}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      )}
       <View style={styles.tags}>
-        <Text style={[styles.tag, styles.tagRegion]}>{menu.region ?? 'Island-wide'}</Text>
+        {sameDay.length === 1 && <Text style={[styles.tag, styles.tagRegion]}>{menu.region ?? ISLAND_WIDE}</Text>}
         <Text style={[styles.tag, styles.tagDeadline]}>Order by {formatDeadline(menu.deadline)}</Text>
       </View>
       {menu.curries && (
@@ -167,10 +190,10 @@ function MealForm({ menu }: { menu: OpenMenu }) {
 
       {isLunch ? (
         <>
-          <Text style={styles.label}>Choose one protein:</Text>
+          <Text style={styles.label}>{onlyOne ? 'Comes with:' : 'Choose one protein:'}</Text>
           <ProteinPicker
             proteins={menu.menu_proteins}
-            selectedId={proteinId}
+            selectedId={protein?.id}
             onSelect={(next) => {
               setProteinId(next);
               setError(undefined);
@@ -290,6 +313,36 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     fontFamily: fonts.semiBold,
     fontSize: 14,
+  },
+  regionLabel: {
+    marginTop: 12,
+    color: colors.text,
+    fontFamily: fonts.medium,
+    fontSize: 16,
+  },
+  regions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 8,
+  },
+  region: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 22,
+    backgroundColor: colors.white,
+  },
+  regionText: {
+    color: colors.text,
+    fontFamily: fonts.medium,
+    fontSize: 16,
+  },
+  regionTextSelected: {
+    color: colors.tagGreenText,
+    fontFamily: fonts.bold,
   },
   tagRegion: {
     borderColor: colors.tagGreenBorder,

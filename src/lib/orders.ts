@@ -1,5 +1,5 @@
 import type { CartItem } from '@/lib/cart';
-import type { MenuKind, Region } from '@/lib/menuRules';
+import type { Area, MenuKind, Region } from '@/lib/menuRules';
 import type { Order, OrderStatus } from '@/lib/orderView';
 import { database, withTimeout } from '@/lib/supabase';
 
@@ -118,7 +118,7 @@ export type MenuFilters = {
   /** Active menus can still be ordered. */
   state: 'active' | 'closed' | null;
   menu_kind: MenuKind | null;
-  area: Region | null;
+  area: Area | null;
   delivery_day: string | null;
 };
 /** The first `max_rows` menus that match, how many match, and the days to choose from. */

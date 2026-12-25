@@ -12,7 +12,10 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
+/** Up to 3 share one row. More than that go on several rows of 3. */
 export function ProteinPicker({ proteins, selectedId, onSelect }: Props) {
+  const optionStyle = proteins.length > 3 ? styles.third : styles.option;
+
   return (
     <View accessibilityRole="radiogroup" style={styles.row}>
       {proteins.map((protein) => {
@@ -24,7 +27,7 @@ export function ProteinPicker({ proteins, selectedId, onSelect }: Props) {
             accessibilityLabel={`${protein.name}, plus ${formatPrice(protein.price_cents)}`}
             accessibilityState={{ selected }}
             onPress={() => onSelect(protein.id)}
-            style={styles.option}
+            style={optionStyle}
           >
             <View style={[styles.frame, selected && styles.frameSelected]}>
               <ProteinPhoto protein={protein} style={styles.photo} />
@@ -46,11 +49,18 @@ export function ProteinPicker({ proteins, selectedId, onSelect }: Props) {
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
-    gap: 10,
+    flexWrap: 'wrap',
+    rowGap: 14,
   },
   option: {
     flex: 1,
     alignItems: 'center',
+    paddingHorizontal: 5,
+  },
+  third: {
+    width: '33.33%',
+    alignItems: 'center',
+    paddingHorizontal: 5,
   },
   frame: {
     marginBottom: 7,

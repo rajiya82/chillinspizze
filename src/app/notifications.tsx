@@ -12,9 +12,13 @@ import { colors } from '@/theme';
 
 const goBack = () => (router.canGoBack() ? router.back() : router.replace('/profile'));
 
-function open({ order_number, menu_id }: Notification) {
-  if (order_number) router.push({ pathname: '/order', params: { number: order_number } });
-  else if (menu_id) router.push({ pathname: '/meal', params: { id: menu_id } });
+/** What tapping it opens. Nothing once the menu and order are deleted. */
+function opener({ order_number, menu_id, title }: Notification) {
+  if (order_number) return () => router.push({ pathname: '/order', params: { number: order_number } });
+  if (menu_id) return () => router.push({ pathname: '/meal', params: { id: menu_id } });
+  // About several regions at once, so the customer picks one from the list.
+  if (title === 'New menu') return () => router.dismissTo('/menus');
+  return undefined;
 }
 
 export default function NotificationsScreen() {
@@ -31,8 +35,7 @@ export default function NotificationsScreen() {
     <Page title="Notifications" onBack={goBack} source={source}>
       <PushCard />
       {source.data?.map((item) => (
-        // Nothing to open once the menu and order are deleted.
-        <Card key={item.id} onPress={item.order_number || item.menu_id ? () => open(item) : undefined}>
+        <Card key={item.id} onPress={opener(item)}>
           <View style={styles.row}>
             <Text style={[cardText.title, styles.title]}>{item.title}</Text>
             {!item.read && <View accessibilityLabel="New" style={styles.dot} />}

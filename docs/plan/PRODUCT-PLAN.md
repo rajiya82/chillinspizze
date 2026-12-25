@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 2.18 |
+| **Version** | 2.24 |
 | **Date** | 25 December 2026 |
 | **Status** | Approved for planning. Build steps are in [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md). All designed customer and admin screens are built. Phone notifications are built, but need Expo, Firebase and Apple accounts before they can be sent. |
 | **Target launch** | End of February 2027 |
@@ -25,9 +25,9 @@ It must do two things well:
 | | Weekend lamprais | Weekday lunch |
 |---|---|---|
 | **Days** | Saturday **or** Sunday. The admin decides which when publishing. | Any weekday, Monday to Friday. The admin decides which when publishing. |
-| **Area** | Island-wide | One region per menu, chosen by the admin. Each region can have its own lunch on the same day. |
+| **Area** | Island-wide | One region per menu. The admin can publish the same lunch to several regions at once, which makes one menu for each, with its own meal limit. A lunch can also be island-wide: one menu that any address can order. Each region can have its own lunch on the same day. |
 | **Meal** | Lamprais | Rice, 3 curries and 1 salad, sold as one combo |
-| **Protein** | Chicken only | Customer picks one per meal from the 2-3 offered |
+| **Protein** | Chicken only | Customer picks one per meal from those offered (one or more) |
 | **Price** | One price per lamprais | Combo price + price of the chosen protein |
 | **Delivery fee** | Set by the admin, can be S$0 | Set by the admin |
 | **Delivery time** | 10:30 am to 12:30 pm | 10:30 am to 12:30 pm |
@@ -69,7 +69,7 @@ Prices and fees can change with every menu.
 ### Admin
 
 1. Publishes a menu:
-   - **Lunch:** date, region, 3 curries, salad, combo price, 2-3 proteins each with a price, delivery fee, deadline.
+   - **Lunch:** date, one or more regions, 3 curries, salad, combo price, one or more proteins each with a price, delivery fee, deadline.
    - **Lamprais:** Saturday or Sunday date, price, delivery fee, deadline.
    - **Either:** an optional meal limit.
    - **After publishing:** a menu cannot be changed. It can be deleted until the deadline if nobody has paid.
@@ -129,14 +129,17 @@ Rules:
 
 - One order can have up to 20 meals, and notes up to 200 characters.
 - Deliveries can be marked only from the delivery day, one step at a time, and each step can be undone. Testing mode allows any day. It must be off before launch: see [LAUNCH-CHECKLIST.md](LAUNCH-CHECKLIST.md).
-- Admins share one list of proteins, starting with 10. They can add, change or delete proteins with photos, and choose 2 or 3 for each lunch. Menus already published do not change.
+- Admins share one list of proteins, starting with 10. They can add, change or delete proteins with photos, and choose one or more for each lunch. Menus already published do not change.
 - A menu shows a standard photo unless the admin uploads another one. Lunch has three standard photos, mixed across days and regions. Lamprais has one.
+- Every customer sees every active menu, whatever their address. To order for another region, they add an address there.
+- An island-wide lunch and lunches for single regions can be published for the same day.
 - Customers stop seeing a menu when its deadline passes. Admins still see it.
 - In All Orders, upcoming means delivery today or later.
 - A menu can be deleted until its deadline if none of its orders has a payment. A payment still to check or to refund counts too. Its orders are deleted for everyone, and customers still waiting for a meal are notified. After the deadline, only a menu without orders can be deleted.
 - Rejecting a payment does not reject the order. The customer sees the reason and can pay again. The admin can reject the order separately.
 - A rejected order that was paid stays in Payments until an admin marks it refunded.
 - Blocked customers can sign in and see their orders, but cannot place new ones. They are asked to contact us.
+- Every customer is told about every new menu, whatever their region. Menus published together are announced in one message.
 - Notifications show inside the app, and on the phone if the customer allows them. Setting up phone notifications is on hold.
 - Customers can delete their account once their orders are delivered and paid. Past orders are kept without their name, phone number or address. Admin accounts cannot be deleted in the app.
 - A second order for the same menu and address has no delivery fee. If the order that paid the fee is cancelled, the fee moves to the other unpaid order.
@@ -163,23 +166,24 @@ Prices in US dollars, checked 24 December 2026. Taxes may be added.
 
 | Item | While building | From the pilot |
 |---|---|---|
-| [Supabase](https://supabase.com/pricing) | Free | **$25 a month** (Pro, one project) |
+| [Supabase](https://supabase.com/pricing) | Free | Free for the first few months, then **$25 a month** (Pro, one project) |
 | [Expo app builds](https://expo.dev/pricing) | Free: up to 15 Android and 15 iPhone builds | Free to start; Starter is $19 a month plus usage |
 | [Email sending](https://resend.com/pricing), such as Resend | Free | Free up to 3,000 emails a month, 100 a day |
 | [Google Play account](https://support.google.com/googleplay/android-developer/answer/6112435?hl=en) | Not needed yet | **$25 once** |
 | [Apple Developer account](https://developer.apple.com/help/account/membership/program-enrollment/) | See note | **$99 a year** |
 
-- **First year from the pilot:** about **$424** ($300 Supabase + $99 Apple + $25 Google).
-- **Later years:** about **$399**.
+- **While on Supabase's free plan:** about **$124** in the first year ($99 Apple + $25 Google), then $99 a year.
+- **On Supabase Pro:** $25 a month more, so about **$399** for a full year.
 - **Not included:** business registration (about S$115 for the first year), a web domain for sending email, and any future payment gateway fees.
-- **Why pay for Supabase before the pilot:** the free plan has no backups and pauses after a week without use. The pilot takes real orders.
+- **Starting on Supabase's free plan:** it has no backups, so the owner runs [our own backup](../BACKUP.md) every week and before every database change. It pauses after a week without use, but there is at least one menu a week.
+- **When to move to Pro:** when losing a week of orders would really hurt (about 20 orders a week), when downloads pass 4 GB a month, or before closing for more than a week.
 - **Why a separate email service:** Supabase's built-in email is for testing only and is limited to 2 messages an hour.
 - **Apple note:** the paid account is needed to install test builds on iPhones and to test iPhone notifications, so it may be needed before the pilot.
 
 ## 8. Rollout
 
 1. Build and test on free plans.
-2. Pay for the store accounts and Supabase Pro.
+2. Pay for the store accounts, and make and test the first backup.
 3. Run Google's required test for new personal accounts: at least 12 **Android** testers for 14 days in a row.
 4. Pilot lamprais with 15-20 WhatsApp customers.
 5. Release in both stores by the end of February 2027.

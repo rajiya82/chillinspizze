@@ -75,8 +75,8 @@ export async function listenForPush(open: (url: string) => void): Promise<() => 
     }),
   });
   const handle = (url: unknown) => {
-    // Only the two pages the database sends people to.
-    if (typeof url === 'string' && /^\/(order\?number=\d+|meal\?id=[\da-f-]+)$/.test(url)) open(url);
+    // Only the pages the database sends people to.
+    if (typeof url === 'string' && /^\/(menus|order\?number=\d+|meal\?id=[\da-f-]+)$/.test(url)) open(url);
     notifications.clearLastNotificationResponse();
   };
   // A tap that started the app arrived before anyone was listening.

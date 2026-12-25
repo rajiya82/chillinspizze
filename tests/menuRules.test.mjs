@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  deadlineFor, deliveryDates, formatDate, formatDeadline, formatPrice, isRegionTaken, isTaken, lunchPhotoIndex, menuTitle, openDeadline, parsePrice,
+  areaNames, deadlineFor, deliveryDates, formatDate, formatDeadline, formatPrice, groupByDay, isRegionTaken, isTaken, lunchPhotoIndex, menuForRegions, menuTitle, openDeadline, parsePrice,
 } from '../src/lib/menuRules.ts';
 import { codesLabel, regionForPostalCode, REGIONS } from '../src/lib/regions.ts';
 
@@ -12,6 +12,23 @@ test('only valid delivery days are offered', () => {
   const now = at('2027-02-26T09:00:00+08:00'); // a Friday
   assert.deepEqual(deliveryDates('lunch', now, 4), ['2027-03-01', '2027-03-02', '2027-03-03', '2027-03-04']);
   assert.deepEqual(deliveryDates('lamprais', now, 3), ['2027-02-27', '2027-02-28', '2027-03-06']);
+});
+
+test('lunches for several regions on one day share one card', () => {
+  const lunch = (delivery_date, region) => ({ kind: 'lunch', delivery_date, region });
+  const [monEast, monCentral] = [lunch('2027-03-01', 'East'), lunch('2027-03-01', 'Central')];
+  const sat = { kind: 'lamprais', delivery_date: '2027-02-27', region: null };
+  const tue = lunch('2027-03-02', 'West');
+  const days = groupByDay([sat, monEast, monCentral, tue]);
+  assert.deepEqual(days, [[sat], [monCentral, monEast], [tue]]);
+  assert.deepEqual(days.map(areaNames), [['Island-wide'], ['Central', 'East'], ['West']]);
+  assert.deepEqual(areaNames(REGIONS.map(({ name }) => lunch('2027-03-01', name))), ['All regions']);
+  // Opens the customer's own region, then island-wide, then the first one.
+  assert.equal(menuForRegions(days[1], ['West', 'East']), monEast);
+  assert.equal(menuForRegions(days[1], []), monCentral);
+  const everywhere = lunch('2027-03-01', null);
+  assert.equal(menuForRegions([monCentral, everywhere], ['North']), everywhere);
+  assert.equal(menuForRegions([everywhere, monCentral], ['Central']), monCentral);
 });
 
 test('a day is no longer offered once its last deadline has passed', () => {

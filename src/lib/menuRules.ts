@@ -6,6 +6,10 @@ import { REGIONS, type Region } from './regions.ts';
 export type { Region };
 export type MenuKind = 'lunch' | 'lamprais';
 
+/** What the admin picks for a menu without a region, which any address can order. */
+export const ISLAND_WIDE = 'Island-wide';
+export type Area = Region | typeof ISLAND_WIDE;
+
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -105,11 +109,38 @@ export function lunchPhotoIndex(date: string, region: Region | null, count: numb
   return (day + Math.max(0, REGIONS.findIndex(({ name }) => name === region))) % count;
 }
 
+type DayMenu = { kind: MenuKind; delivery_date: string; region: Region | null };
+
+/** Puts the menus of one kind and day together, with their regions in the usual order. */
+export function groupByDay<Menu extends DayMenu>(menus: Menu[]): Menu[][] {
+  const groups = new Map<string, Menu[]>();
+  for (const menu of menus) {
+    const key = `${menu.kind} ${menu.delivery_date}`;
+    groups.set(key, [...(groups.get(key) ?? []), menu]);
+  }
+  // Island-wide has no place in the list of regions, so it comes first.
+  const place = ({ region }: Menu) => REGIONS.findIndex(({ name }) => name === region);
+  return [...groups.values()].map((group) => group.sort((a, b) => place(a) - place(b)));
+}
+
+/** Where the menus of one day go: ["Central", "East"], or ["All regions"]. */
+export function areaNames(menus: DayMenu[]): string[] {
+  return REGIONS.every(({ name }) => menus.some(({ region }) => region === name))
+    ? ['All regions']
+    : menus.map(({ region }) => region ?? ISLAND_WIDE);
+}
+
+/** The menu to open first: one that goes to the customer's addresses, if there is one. */
+export const menuForRegions = <Menu extends DayMenu>(menus: Menu[], regions: Region[]): Menu =>
+  menus.find(({ region }) => region && regions.includes(region)) ??
+  menus.find(({ region }) => !region) ??
+  menus[0];
+
 type Published = { delivery_date: string; region: Region | null }[];
 
-/** Each region can have one lunch a day. */
-export const isRegionTaken = (date: string, region: Region, published: Published) =>
-  published.some((menu) => menu.delivery_date === date && menu.region === region);
+/** Each region can have one lunch a day, and so can the whole island. */
+export const isRegionTaken = (date: string, area: Area, published: Published) =>
+  published.some((menu) => menu.delivery_date === date && (menu.region ?? ISLAND_WIDE) === area);
 
 /**
  * Whether nothing more can be published for this day. Lamprais is sold on one day of
