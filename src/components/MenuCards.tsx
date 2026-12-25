@@ -3,15 +3,20 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Tag } from '@/components/Card';
 import { MenuPhoto } from '@/components/Photos';
-import { formatDate, formatDeadline, menuDay, menuTitle } from '@/lib/menuRules';
+import { areaNames, formatDate, formatDeadline, menuDay, menuTitle } from '@/lib/menuRules';
 import type { OpenMenu } from '@/lib/menus';
 import { fromPrice } from '@/lib/orderRules';
 import { colors, fonts } from '@/theme';
 
 type Props = { menu: OpenMenu; onPress: () => void };
 
-/** The next menu, as a large photo with its order deadline. */
-export function FeaturedMenu({ menu, onPress }: Props) {
+/** Every menu of one day, on one card. `menu` is the one that opens. */
+type DayProps = Props & { menus: OpenMenu[] };
+
+/** The next day with a menu, as a large photo with its order deadline. */
+export function FeaturedMenu({ menu, menus, onPress }: DayProps) {
+  // Regions can close at different times. The first one is right for all of them.
+  const [deadline] = menus.map((each) => each.deadline).sort((a, b) => Date.parse(a) - Date.parse(b));
   return (
     <View>
       <Pressable
@@ -23,20 +28,20 @@ export function FeaturedMenu({ menu, onPress }: Props) {
         <View style={styles.heroTexts}>
           <Text style={styles.heroTitle}>{menuTitle(menu.kind, menu.delivery_date)}</Text>
           <Text style={styles.heroDate}>
-            {menuDay(menu.kind, menu.delivery_date)} • {menu.region ?? 'Island-wide'}
+            {menuDay(menu.kind, menu.delivery_date)} • {areaNames(menus).join(', ')}
           </Text>
           <View style={styles.deadline}>
-            <Text style={styles.deadlineText}>Order by {formatDeadline(menu.deadline)}</Text>
+            <Text style={styles.deadlineText}>Order by {formatDeadline(deadline)}</Text>
           </View>
         </View>
       </Pressable>
-      <Text style={styles.price}>{fromPrice(menu)}</Text>
+      <Text style={styles.price}>{fromPrice(...menus)}</Text>
     </View>
   );
 }
 
 /** One row of the Upcoming list. */
-export function UpcomingMenu({ menu, onPress }: Props) {
+export function UpcomingMenu({ menu, menus, onPress }: DayProps) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -48,7 +53,9 @@ export function UpcomingMenu({ menu, onPress }: Props) {
         <Text style={styles.rowTitle}>{menuTitle(menu.kind, menu.delivery_date)}</Text>
         <Text style={styles.rowDate}>{formatDate(menu.delivery_date).replace(',', '')}</Text>
         <View style={styles.tags}>
-          <Tag label={menu.region ?? 'Island-wide'} tone="green" />
+          {areaNames(menus).map((name) => (
+            <Tag key={name} label={name} tone="green" />
+          ))}
         </View>
       </View>
       <Ionicons name="chevron-forward" size={22} color={colors.cinnamonPressed} />

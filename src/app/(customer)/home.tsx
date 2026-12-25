@@ -19,6 +19,7 @@ import { FeaturedMenu, UpcomingMenu } from '@/components/MenuCards';
 import { createProfileIfMissing, listAddresses } from '@/lib/addresses';
 import { useCart } from '@/lib/cart';
 import { listOpenMenus, type OpenMenu } from '@/lib/menus';
+import { groupByDay, menuForRegions, type Region } from '@/lib/menuRules';
 import { countMeals } from '@/lib/orderRules';
 import { useRefresh } from '@/lib/useRefresh';
 import { useStillOpen } from '@/lib/useStillOpen';
@@ -33,7 +34,7 @@ export default function HomeScreen() {
 
   const mealsInCart = countMeals(useCart().items);
   const [menus, setMenus] = useState<OpenMenu[] | null>(null);
-  const [needsAddress, setNeedsAddress] = useState(false);
+  const [regions, setRegions] = useState<Region[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -45,7 +46,7 @@ export default function HomeScreen() {
       );
     }
     listAddresses().then(
-      (addresses) => setNeedsAddress(addresses.length === 0),
+      (addresses) => setRegions(addresses.map(({ region }) => region)),
       (error) => console.warn('Could not check addresses', error),
     );
     try {
@@ -64,7 +65,11 @@ export default function HomeScreen() {
     setRefreshing(false);
   }
 
-  const [next, ...upcoming] = useStillOpen(menus);
+  // One card for each day. It opens the menu for the customer's own region.
+  const [next, ...upcoming] = groupByDay(useStillOpen(menus)).map((sameDay) => ({
+    menus: sameDay,
+    menu: menuForRegions(sameDay, regions ?? []),
+  }));
 
   return (
     <SafeAreaView edges={['top']} style={styles.fill}>
@@ -106,7 +111,7 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
-        {needsAddress && (
+        {regions?.length === 0 && (
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push('/addresses')}
@@ -130,14 +135,14 @@ export default function HomeScreen() {
           !failed && <ActivityIndicator color={colors.cinnamon} style={styles.loading} />
         ) : next ? (
           <>
-            <FeaturedMenu menu={next} onPress={() => openMeal(next)} />
+            <FeaturedMenu {...next} onPress={() => openMeal(next.menu)} />
             {upcoming.length > 0 && (
               <View style={styles.upcoming}>
                 <Text accessibilityRole="header" style={styles.sectionTitle}>
                   Upcoming
                 </Text>
-                {upcoming.map((menu) => (
-                  <UpcomingMenu key={menu.id} menu={menu} onPress={() => openMeal(menu)} />
+                {upcoming.map((day) => (
+                  <UpcomingMenu key={day.menus[0].id} {...day} onPress={() => openMeal(day.menu)} />
                 ))}
               </View>
             )}

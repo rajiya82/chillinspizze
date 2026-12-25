@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Button } from '@/components/Button';
 import { colors, fonts } from '@/theme';
 
 export type Option<Value> = {
@@ -10,6 +11,8 @@ export type Option<Value> = {
   label: string;
   /** Why this option can't be chosen, such as "Published". */
   unavailable?: string;
+  /** Where several can be chosen: this one can't be combined with others. */
+  alone?: boolean;
 };
 
 type Props<Value> = {
@@ -21,6 +24,9 @@ type Props<Value> = {
   /** Leave out for a field that can't be changed. */
   options?: Option<Value>[];
   onChange?: (value: Value) => void;
+  /** With these two, several options can be chosen. */
+  values?: Value[];
+  onChangeValues?: (values: Value[]) => void;
   /** Smaller, for filters beside each other. */
   compact?: boolean;
 };
@@ -33,11 +39,24 @@ export function SelectField<Value extends string | number>({
   value,
   options,
   onChange,
+  values,
+  onChangeValues,
   compact,
 }: Props<Value>) {
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const close = () => setOpen(false);
+  const free = options?.filter((option) => !option.unavailable && !option.alone).map((option) => option.value) ?? [];
+  const allChosen = !!values && free.length > 0 && free.every((option) => values.includes(option));
+  const choose = ({ value: option, alone }: Option<Value>) => {
+    if (values) {
+      const others = values.filter((old) => old !== option && !options?.some((one) => one.alone && one.value === old));
+      onChangeValues?.(values.includes(option) ? others : alone ? [option] : [...others, option]);
+      return;
+    }
+    close();
+    onChange?.(option);
+  };
 
   return (
     <>
@@ -70,17 +89,17 @@ export function SelectField<Value extends string | number>({
           </Text>
           <ScrollView>
             {options?.map((option) => {
-              const selected = option.value === value;
+              const selected = values ? values.includes(option.value) : option.value === value;
               return (
                 <Pressable
                   key={option.value}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected, disabled: !!option.unavailable }}
-                  disabled={!!option.unavailable}
-                  onPress={() => {
-                    close();
-                    onChange?.(option.value);
+                  accessibilityRole={values ? 'checkbox' : 'radio'}
+                  accessibilityState={{
+                    ...(values ? { checked: selected } : { selected }),
+                    disabled: !!option.unavailable,
                   }}
+                  disabled={!!option.unavailable}
+                  onPress={() => choose(option)}
                   style={({ pressed }) => [
                     styles.option,
                     selected && styles.optionSelected,
@@ -99,6 +118,19 @@ export function SelectField<Value extends string | number>({
               );
             })}
           </ScrollView>
+          {values && (
+            <View style={styles.sheetActions}>
+              {free.length > 1 && (
+                <Button
+                  label={allChosen ? 'Clear all' : 'Choose all'}
+                  variant="text"
+                  compact
+                  onPress={() => onChangeValues?.(allChosen ? [] : free)}
+                />
+              )}
+              <Button label="Done" onPress={close} />
+            </View>
+          )}
         </View>
       </Modal>
     </>
@@ -167,6 +199,10 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontFamily: fonts.bold,
     fontSize: 20,
+  },
+  sheetActions: {
+    gap: 4,
+    paddingTop: 10,
   },
   option: {
     minHeight: 52,

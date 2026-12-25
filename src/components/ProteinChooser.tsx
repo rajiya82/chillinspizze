@@ -7,8 +7,6 @@ import { TextField } from '@/components/TextField';
 import type { SavedProtein } from '@/lib/proteins';
 import { colors, fonts } from '@/theme';
 
-export const MAX_PROTEINS = 3;
-
 /** A protein on this menu, with the extra price as typed. */
 export type ChosenProtein = { id: string; price: string };
 
@@ -18,23 +16,19 @@ type Props = {
   onChange: (chosen: ChosenProtein[]) => void;
 };
 
-/** Every saved protein, to pick up to 3 for one lunch, then the extra price of each. */
+/** Every saved protein, to pick any number for one lunch, then the extra price of each. */
 export function ProteinChooser({ proteins, chosen, onChange }: Props) {
-  const full = chosen.length >= MAX_PROTEINS;
-
   return (
     <View style={styles.all}>
       <View style={styles.grid}>
         {proteins.map((protein) => {
           const selected = chosen.some(({ id }) => id === protein.id);
-          const disabled = full && !selected;
           return (
             <Pressable
               key={protein.id}
               accessibilityRole="checkbox"
               accessibilityLabel={protein.name}
-              accessibilityState={{ checked: selected, disabled }}
-              disabled={disabled}
+              accessibilityState={{ checked: selected }}
               onPress={() =>
                 onChange(
                   selected
@@ -42,7 +36,7 @@ export function ProteinChooser({ proteins, chosen, onChange }: Props) {
                     : [...chosen, { id: protein.id, price: '' }],
                 )
               }
-              style={[styles.tile, disabled && styles.disabled]}
+              style={styles.tile}
             >
               <View style={[styles.frame, selected && styles.frameSelected]}>
                 <ProteinPhoto protein={protein} style={styles.photo} />
@@ -120,9 +114,6 @@ const styles = StyleSheet.create({
   tile: {
     width: '33.33%',
     alignItems: 'center',
-  },
-  disabled: {
-    opacity: 0.4,
   },
   frame: {
     marginBottom: 5,

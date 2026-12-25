@@ -13,10 +13,12 @@ import {
   deliveryDates,
   formatDate,
   formatPrice,
+  ISLAND_WIDE,
   isDeadlineOpen,
   isRegionTaken,
   isTaken,
   openDeadline,
+  type Area,
   type MenuKind,
 } from '@/lib/menuRules';
 import {
@@ -38,6 +40,8 @@ const KINDS: { value: MenuKind; label: string }[] = [
   { value: 'lunch', label: 'Lunch' },
   { value: 'lamprais', label: 'Lamprais' },
 ];
+
+const AREAS: Area[] = [ISLAND_WIDE, ...REGIONS.map(({ name }) => name)];
 
 export default function PublishMenuScreen() {
   const kind = useDraftKind();
@@ -62,15 +66,19 @@ export default function PublishMenuScreen() {
     draft.date && dates.includes(draft.date) && isFree(draft.date)
       ? draft.date
       : (dates.find(isFree) ?? dates[0]);
-  const region = draft.region && !isRegionTaken(date, draft.region, published) ? draft.region : null;
+  // In the usual order, without any that already have a lunch that day.
+  const regions = AREAS.filter(
+    (name) => draft.regions.includes(name) && !isRegionTaken(date, name, published),
+  );
+  const regionNames = regions.length === REGIONS.length ? 'All regions' : regions.join(', ');
   const deadlineIndex = openDeadline(date, draft.deadline, now);
   const { details } = draft;
   const isLunch = kind === 'lunch';
 
   function confirmPublish() {
     setError(undefined);
-    if (isLunch && !region) {
-      setError('Choose a region first.');
+    if (isLunch && regions.length === 0) {
+      setError('Choose at least one region, or Island-wide.');
       return;
     }
     if (!details) {
@@ -79,7 +87,7 @@ export default function PublishMenuScreen() {
     }
     const deadline = deadlineFor(date, openDeadline(date, draft.deadline, Date.now()));
     const lines = [
-      `${formatDate(date)} • ${isLunch ? region : 'Island-wide'}`,
+      `${formatDate(date)} • ${isLunch ? regionNames : 'Island-wide'}`,
       ...(isLunch
         ? [
             `${details.curries.join(', ')} + ${details.salad}`,
@@ -87,8 +95,9 @@ export default function PublishMenuScreen() {
           ]
         : []),
       `Price ${formatPrice(details.priceCents)}, delivery ${formatPrice(details.deliveryFeeCents)}`,
-      ...(details.mealLimit ? [`Limit ${details.mealLimit} meals`] : []),
+      ...(details.mealLimit ? [`Limit ${details.mealLimit} meals${isLunch && regions.length > 1 ? ' for each region' : ''}`] : []),
       `Order by ${deadline.label}`,
+      ...(isLunch && regions.length > 1 ? [`This publishes ${regions.length} menus, one for each region.`] : []),
     ];
 
     Alert.alert(`Publish this ${isLunch ? 'lunch' : 'lamprais'} menu?`, lines.join('\n'), [
@@ -98,9 +107,12 @@ export default function PublishMenuScreen() {
         onPress: async () => {
           setPublishing(true);
           try {
-            await publishMenu({ kind, date, region, deadlineIso: deadline.iso, details });
+            await publishMenu({ kind, date, regions: isLunch ? regions.filter((name) => name !== ISLAND_WIDE) : [], deadlineIso: deadline.iso, details });
             resetDraft(kind);
-            Alert.alert('Menu published', `${formatDate(date)}${region && isLunch ? ` (${region})` : ''} is now open for orders.`);
+            Alert.alert(
+              isLunch && regions.length > 1 ? `${regions.length} menus published` : 'Menu published',
+              `${formatDate(date)}${isLunch ? ` (${regionNames})` : ''} is now open for orders.`,
+            );
           } catch (reason) {
             console.warn('Could not publish menu', reason);
             setError(publishErrorMessage(reason));
@@ -144,16 +156,17 @@ export default function PublishMenuScreen() {
           />
           {isLunch ? (
             <SelectField
-              label="Region"
-              display={region ?? 'Choose a region'}
-              value={region ?? undefined}
-              options={REGIONS.map(({ name }) => ({
+              label={regions.length > 1 ? `Regions (${regions.length})` : 'Regions'}
+              display={regionNames || 'Choose regions or island-wide'}
+              values={regions}
+              options={AREAS.map((name) => ({
                 value: name,
                 label: name,
+                alone: name === ISLAND_WIDE,
                 unavailable: isRegionTaken(date, name, published) ? 'Published' : undefined,
               }))}
-              onChange={(next) => {
-                updateDraft(kind, { region: next });
+              onChangeValues={(next) => {
+                updateDraft(kind, { regions: next });
                 setError(undefined);
               }}
             />

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 
+import { readAddress } from '../scripts/backup.mjs';
+import { dumpDatabase } from '../scripts/dump.mjs';
 import { paymentView } from '../src/lib/orderView.ts';
 import { regionForPostalCode } from '../src/lib/regions.ts';
 
@@ -238,13 +240,13 @@ test('bad menus are refused and nothing is half saved', async () => {
   const bad = [
     [{ ...lunch, delivery_date: '2100-03-06' }, /menus_delivery_day/],
     [{ ...lamprais, delivery_date: '2100-03-08' }, /menus_delivery_day/],
-    [{ ...lunch, region: null }, /menus_contents/],
     [{ ...lunch, salad: null }, /menus_contents/],
     [{ ...lamprais, region: 'Central' }, /menus_contents/],
     [{ ...lunch, curries: ['Dhal', 'Beans'] }, /3 curries/],
     [{ ...lunch, curries: ['Dhal', 'Beans', ' '] }, /3 curries/],
     [{ ...lunch, curries: null }, /3 curries/],
-    [{ ...lunch, proteins: [lunch.proteins[0]] }, /2 or 3 proteins/],
+    [{ ...lunch, proteins: [] }, /at least one protein/],
+    [{ ...lunch, proteins: null }, /at least one protein/],
     [{ ...lunch, proteins: [{ name: 'Egg', price_cents: 1 }, { name: 'egg', price_cents: 2 }] }, /unique_name/],
     [{ ...lunch, proteins: [{ name: 'Egg', price_cents: 1 }, { name: 'Fish' }] }, /price_cents/],
     [{ ...lunch, price_cents: 0 }, /price_cents/],
@@ -490,6 +492,8 @@ test('every admin function refuses customers and visitors', async () => {
     await assert.rejects(rpc(null, name), /permission denied/);
   }
   // Helpers can't be called by anyone signed in, admins included.
+  await assert.rejects(rpc('user_admin', 'announce_menus', { menu_ids: [id] }), /permission denied/);
+  await assert.rejects(rpc('user_admin', 'save_menu', { kind: 'lunch', delivery_date: '2100-03-01', price_cents: 1, delivery_fee_cents: 0, deadline: '2100-02-01' }), /permission denied/);
   await assert.rejects(rpc('user_admin', 'singapore_today'), /permission denied/);
   await assert.rejects(as('user_admin', 'select order_json(o) from orders o'), /permission denied/);
   await assert.rejects(as('user_admin', 'select * from notifications'), /permission denied/);
@@ -669,16 +673,20 @@ test('the dashboard, menus and customers count the right orders', async () => {
   assert.equal(customer.total_cents, theirs.reduce((sum, o) => sum + o.total_cents, 0));
 });
 
-test('new menus are announced to the right customers and a paid one stays', async () => {
+test('new menus are announced to every customer and a paid one stays', async () => {
   await as('user_b', `insert into profiles (first_name, last_name, phone) values ('B', 'C', '+6581234567') on conflict do nothing`);
-  // user_a has a CBD address. user_b only has one in the West.
+  // user_a has addresses in Central and the West. user_b only has one in the West.
   const west = await publish('user_admin', { ...lunch, delivery_date: '2100-03-05', region: 'West', deadline: '2100-03-04T20:00:00+08:00' });
   const cbd = await publish('user_admin', { ...lunch, delivery_date: '2100-03-08', deadline: '2100-03-07T20:00:00+08:00' });
   const seen = async (user) => (await rpc(user, 'my_notifications')).filter((n) => n.title === 'New menu').map((n) => n.menu_id);
-  assert.deepEqual(await seen('user_b'), [west.rows[0].id]);
-  assert.ok((await seen('user_a')).includes(cbd.rows[0].id));
+  // Both hear about both. Only user_b has no address for one of them.
+  for (const [user, hints] of [['user_a', []], ['user_b', [cbd.rows[0].id]]]) {
+    const told = (await rpc(user, 'my_notifications')).filter((n) => [west, cbd].some((m) => m.rows[0].id === n.menu_id));
+    assert.equal(told.length, 2, user);
+    assert.deepEqual(told.filter((n) => n.body.endsWith(' Add an address there to order.')).map((n) => n.menu_id), hints);
+  }
   await rpc('user_admin', 'delete_menu', { menu_id: west.rows[0].id });
-  assert.deepEqual(await seen('user_b'), []);
+  assert.ok(!(await seen('user_b')).includes(west.rows[0].id));
   const [withOrders] = (await rpc('user_admin', 'admin_menus')).filter((m) => m.orders > 0);
   await assert.rejects(rpc('user_admin', 'delete_menu', { menu_id: withOrders.id }), /has paid for this menu/);
 });
@@ -960,4 +968,193 @@ test('deleting a menu removes its unpaid orders and tells the customers', async 
   assert.equal(await count('user_a'), 1);
   await publish('user_admin', { ...lunch, delivery_date: '2100-03-03', deadline: '2100-03-02T20:00:00+08:00' });
   await db.query(`delete from menus where delivery_date = '2100-03-03'`);
+});
+
+test('one lunch can be published to several regions, all or nothing', async () => {
+  const { kind, region, ...shared } = { ...lunch, delivery_date: '2100-03-04', deadline: '2100-03-03T20:00:00+08:00', meal_limit: 9, photo_path: PHOTO };
+  const send = (user, regions) => rpc(user, 'publish_lunches', { regions, ...shared, proteins: JSON.stringify(shared.proteins) });
+  const saved = async () => (await db.query(`select m.region, m.kind, m.curries, m.salad, m.price_cents, m.delivery_fee_cents, m.meal_limit, m.photo_path, m.published_by,
+    (select jsonb_agg(p.name order by p.position) from menu_proteins p where p.menu_id = m.id) as proteins from menus m where delivery_date = '2100-03-04' order by region`)).rows;
+
+  await assert.rejects(send('user_a', ['North']), /can publish a menu/);
+  await assert.rejects(send(null, ['North']), /permission denied/);
+  await assert.rejects(send('user_admin', []), /Choose a region/);
+  await assert.rejects(send('user_admin', null), /Choose a region/);
+  await assert.rejects(send('user_admin', ['North', null]), /either regions or island-wide/);
+  await assert.rejects(send('user_admin', ['North', 'North']), /menus_one_per_day_and_region/);
+  await assert.rejects(send('user_admin', ['North', 'Nowhere']), /menus_region_check/);
+  assert.equal((await saved()).length, 0);
+
+  assert.equal((await send('user_admin', ['North', 'East', 'Central'])).length, 3);
+  const menus = await saved();
+  assert.deepEqual(menus.map((m) => m.region), ['Central', 'East', 'North']);
+  for (const menu of menus) {
+    assert.deepEqual(menu, { region: menu.region, kind: 'lunch', curries: ['Dhal', 'Pumpkin', 'Beans'], salad: lunch.salad,
+      price_cents: 800, delivery_fee_cents: lunch.delivery_fee_cents, meal_limit: 9, photo_path: PHOTO, published_by: 'user_admin', proteins: ['Chicken', 'Egg'] });
+  }
+  // West is free, but East is taken, so neither is published.
+  await assert.rejects(send('user_admin', ['West', 'East']), /menus_one_per_day_and_region/);
+  assert.equal((await saved()).length, 3);
+  await db.query(`delete from menus where delivery_date = '2100-03-04'`);
+});
+
+test('every customer sees every open menu, whatever their address', async () => {
+  const id = (await publish('user_admin', { ...lunch, delivery_date: '2100-03-11', region: 'North', deadline: '2100-03-10T20:00:00+08:00' })).rows[0].id;
+  // user_b only lives in the West, and user_new has no address or profile at all.
+  for (const user of ['user_a', 'user_b', 'user_new']) {
+    assert.equal((await as(user, 'select id from menus where id = $1', [id])).rows.length, 1, user);
+    assert.equal((await as(user, 'select id from menu_proteins where menu_id = $1', [id])).rows.length, 2, user);
+  }
+  // A new address in that region is all it takes to order.
+  const egg = (await db.query(`select id from menu_proteins where menu_id = $1 and name = 'Egg'`, [id])).rows[0].id;
+  const order = (address) => place('user_a', { menu: id, address, meals: [{ protein_id: egg, quantity: 1 }], total: 1300 });
+  await setUpOrders();
+  const work = (await db.query(`select id from addresses where user_id = 'user_a' and kind = 'work'`)).rows[0].id;
+  await assert.rejects(order(work), /for the North region only/);
+  const added = (await addAddress('user_a', 'other', '9 Woodlands', '730009')).rows[0];
+  assert.equal(added.region, 'North');
+  assert.equal((await order(added.id)).status, 'accepted');
+  await db.query(`delete from orders where menu_id = $1`, [id]);
+  await db.query(`delete from menus where id = $1`, [id]);
+  await db.query('delete from addresses where id = $1', [added.id]);
+});
+
+test('an island-wide lunch goes to any address and is announced to everyone', async () => {
+  const { region, ...shared } = { ...lunch, delivery_date: '2100-03-12', deadline: '2100-03-11T20:00:00+08:00' };
+  const id = (await publish('user_admin', shared)).rows[0].id;
+  // One a day, beside the lunches for single regions.
+  await assert.rejects(publish('user_admin', shared), /menus_one_per_day_and_region/);
+  await publish('user_admin', { ...shared, region: 'East' });
+  const listed = async (area) => (await rpc('user_admin', 'admin_menu_list', { area, delivery_day: '2100-03-12' })).menus.map((m) => m.region);
+  assert.deepEqual([await listed('Island-wide'), await listed('East')], [[null], ['East']]);
+
+  await setUpOrders();
+  const egg = (await db.query(`select id from menu_proteins where menu_id = $1 and name = 'Egg'`, [id])).rows[0].id;
+  const addresses = (await db.query(`select id, region from addresses where user_id = 'user_a' order by region`)).rows;
+  assert.ok(new Set(addresses.map((a) => a.region)).size > 1);
+  for (const address of addresses) {
+    const placed = await place('user_a', { menu: id, address: address.id, meals: [{ protein_id: egg, quantity: 1 }], total: 1300 });
+    assert.equal(placed.status, 'accepted', address.region);
+  }
+  const told = (await db.query('select user_id, body from notifications where menu_id = $1', [id])).rows;
+  const customers = (await db.query('select user_id from profiles p where phone is not null and not exists (select 1 from blocked_customers b where b.user_id = p.user_id)')).rows;
+  assert.deepEqual(told.map((n) => n.user_id).sort(), customers.map((c) => c.user_id).sort());
+  assert.equal(told[0].body, 'Lunch for Fri 12 Mar (island-wide) is open for orders.');
+  await db.query(`delete from orders where menu_id = $1`, [id]);
+  await db.query(`delete from menus where delivery_date = '2100-03-12'`);
+});
+
+test('a lunch can have one protein or many, and each can be ordered', async () => {
+  await setUpOrders();
+  const address = (await db.query(`select id from addresses where user_id = 'user_a' and region = 'Central'`)).rows[0].id;
+  for (const [day, count] of [[18, 1], [19, 10]]) {
+    const proteins = Array.from({ length: count }, (_, i) => ({ name: `Protein ${i + 1}`, price_cents: i * 100 }));
+    const id = (await publish('user_admin', { ...lunch, proteins, delivery_date: `2100-03-${day}`, deadline: `2100-03-${day - 1}T20:00:00+08:00` })).rows[0].id;
+    const saved = (await as('user_a', 'select id, name, price_cents from menu_proteins where menu_id = $1 order by position', [id])).rows;
+    assert.deepEqual(saved.map(({ name, price_cents }) => ({ name, price_cents })), proteins);
+    const last = saved[count - 1];
+    const total = lunch.price_cents + last.price_cents + lunch.delivery_fee_cents;
+    const placed = await place('user_a', { menu: id, address, meals: [{ protein_id: last.id, quantity: 1 }], total });
+    assert.equal(placed.status, 'accepted');
+    await db.query('delete from orders where menu_id = $1', [id]);
+    await db.query('delete from menus where id = $1', [id]);
+  }
+});
+
+test('menus published together are announced once to everyone', async () => {
+  await saveAddress('user_a', 'work', '1 Raffles Place', '048616');
+  await db.query(`insert into profiles values ('user_e', 'Eva', 'Ong', '+6593334444')`);
+  const send = async (regions, day) => {
+    await db.query('delete from net.sent');
+    const { kind, region, ...shared } = { ...lunch, delivery_date: `2100-03-${day}`, deadline: `2100-03-${day - 1}T20:00:00+08:00` };
+    const before = (await db.query('select coalesce(max(id), 0)::int as id from notifications')).rows[0].id;
+    const ids = await rpc('user_admin', 'publish_lunches', { regions, ...shared, proteins: JSON.stringify(shared.proteins) });
+    const { rows } = await db.query('select user_id, menu_id, body from notifications where id > $1', [before]);
+    return { ids, told: rows, of: (user) => rows.find((n) => n.user_id === user) };
+  };
+  await rpc('user_a', 'save_push_token', { token: TOKEN });
+  await rpc('user_e', 'save_push_token', { token: 'ExponentPushToken[eva_phone_abcdefghij]' });
+
+  const three = await send(['North-East', 'Central', 'North'], 15);
+  const people = (await db.query('select user_id from profiles p where phone is not null and not exists (select 1 from blocked_customers b where b.user_id = p.user_id)')).rows;
+  assert.deepEqual(three.told.map((n) => n.user_id).sort(), people.map((p) => p.user_id).sort());
+  // In one of the regions: opens that menu. In none of them: opens the list, and says what to do.
+  const text = 'Lunch for Mon 15 Mar is open for orders in North-East, Central and North.';
+  assert.deepEqual([three.of('user_a').body, three.of('user_a').menu_id], [text, three.ids[1]]);
+  assert.deepEqual([three.of('user_e').body, three.of('user_e').menu_id], [`${text} Add an address there to order.`, null]);
+  const phones = await sent();
+  assert.deepEqual(phones.filter((m) => m.to === TOKEN).map((m) => m.data.url), [`/meal?id=${three.ids[1]}`]);
+  assert.deepEqual(phones.filter((m) => m.to.includes('eva')).map((m) => m.data.url), ['/menus']);
+
+  const all = await send(['Central', 'South-West', 'City Fringe', 'East', 'North-East', 'West', 'North'], 16);
+  assert.equal(all.told.length, people.length);
+  assert.equal(all.of('user_a').body, 'Lunch for Tue 16 Mar is open for orders in all regions.');
+  assert.equal(all.of('user_e').body, 'Lunch for Tue 16 Mar is open for orders in all regions. Add an address to order.');
+
+  // A failed publish tells nobody.
+  const count = async () => (await db.query('select count(*)::int as n from notifications')).rows[0].n;
+  const before = await count();
+  await assert.rejects(send(['North', 'North'], 17), /menus_one_per_day_and_region/);
+  assert.equal(await count(), before);
+  await rpc('user_a', 'remove_push_token', { token: TOKEN });
+  await db.query(`delete from menus where delivery_date in ('2100-03-15', '2100-03-16')`);
+  await db.query(`delete from profiles where user_id = 'user_e'`);
+});
+
+test('a backup puts everything back exactly, without telling anyone again', async () => {
+  await setUpOrders();
+  const address = (await db.query(`select id, region from addresses where user_id = 'user_a' and region = 'Central'`)).rows[0];
+  const id = (await publish('user_admin', { ...lunch, delivery_date: '2100-03-22', deadline: '2100-03-21T20:00:00+08:00' })).rows[0].id;
+  const egg = (await db.query(`select id from menu_proteins where menu_id = $1 and name = 'Egg'`, [id])).rows[0].id;
+  const total = 2 * (lunch.price_cents + lunch.proteins.find((p) => p.name === 'Egg').price_cents) + lunch.delivery_fee_cents;
+  await place('user_a', { menu: id, address: address.id, meals: [{ protein_id: egg, quantity: 2 }], total });
+  const odd = `It's "less" \\ spicy;\n-- please, 'ස්තුතියි' 🌶️ NULL {a,b}`;
+  await db.query('update order_meals set note = $1', [odd]);
+  await db.query(`update menus set curries = array['Dhal, red', 'A "b"', 'It''s {c}'] where id = $1`, [id]);
+
+  const tables = (await db.query(`select tablename as name from pg_tables where schemaname = 'public' order by 1`)).rows;
+  const everything = async () => {
+    const all = {};
+    for (const { name } of tables) {
+      all[name] = (await db.query(`select to_jsonb(t)::text as row from public.${name} t order by 1`)).rows.map((r) => r.row);
+    }
+    all.lastOrder = (await db.query('select last_value::int as n, is_called from public.orders_number_seq')).rows;
+    all.triggers = (await db.query(`select tgrelid::regclass::text as t, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2`)).rows;
+    return all;
+  };
+  const before = await everything();
+  const { sql, counts } = await dumpDatabase(async (text) => (await db.query(text)).rows);
+  assert.deepEqual(await everything(), before, 'making a backup changes nothing');
+  assert.equal(Object.keys(counts).length, tables.length);
+  for (const { name } of tables) assert.equal(counts[name], before[name].length, name);
+  assert.ok(counts.orders > 0 && counts.notifications > 0 && counts.admins > 0);
+
+  // The accident: some rows are gone, some are wrong, and some are new.
+  await db.exec(`delete from orders; delete from menus; update profiles set phone = '+6590001111' where user_id = 'user_a'; delete from admins;`);
+  await db.query(`insert into profiles values ('user_new', 'New', 'Person', '+6595556666')`);
+  await db.query('delete from net.sent');
+  assert.notDeepEqual(await everything(), before);
+
+  await db.exec(sql);
+  assert.deepEqual(await everything(), before);
+  assert.equal((await db.query('select * from net.sent')).rows.length, 0);
+
+  // If restoring fails halfway, nothing changes.
+  await assert.rejects(db.exec(sql.replace('commit;', 'select 1 / 0; commit;')), /division by zero/);
+  await db.exec('rollback');
+  assert.deepEqual(await everything(), before);
+  await db.query('delete from orders where menu_id = $1', [id]);
+  await db.query('delete from menus where id = $1', [id]);
+});
+
+test('the backup only connects to this project, and drops any password in the address', () => {
+  const host = 'aws-0-ap-southeast-1.pooler.supabase.com';
+  const good = { user: 'postgres.abc', host, port: 5432, database: 'postgres' };
+  for (const secret of ['', ':[YOUR-PASSWORD]', ':p@ss:w/rd']) {
+    assert.deepEqual(readAddress(` postgresql://postgres.abc${secret}@${host}:5432/postgres\n`, 'abc'), good);
+  }
+  assert.throws(() => readAddress(`postgresql://postgres.abc:x@${host}:6543/postgres`, 'abc'), /Session pooler/);
+  assert.throws(() => readAddress('postgresql://postgres:x@db.abc.supabase.co:5432/postgres', 'abc'), /Session pooler/);
+  assert.throws(() => readAddress(`postgresql://postgres.other:x@${host}:5432/postgres`, 'abc'), /different/);
+  assert.throws(() => readAddress('hello', 'abc'), /not a connection string/);
 });

@@ -201,7 +201,16 @@ export default function CartScreen() {
             {!!problem && (
               <View>
                 <FormError message={problem} />
-                <Button label="My Addresses" variant="text" onPress={() => router.push('/addresses')} />
+                <Button
+                  label={`Add an address in ${menu.region}`}
+                  variant="text"
+                  onPress={() => {
+                    // So the new address is picked when the customer comes back.
+                    setChosenId(undefined);
+                    startNewRequest();
+                    router.push('/address-form');
+                  }}
+                />
               </View>
             )}
           </>

@@ -8,7 +8,7 @@ import { MenuPhoto } from '@/components/Photos';
 import { ProteinChooser, type ChosenProtein } from '@/components/ProteinChooser';
 import { Screen } from '@/components/Screen';
 import { FormError, TextField } from '@/components/TextField';
-import { formatAmount, parsePrice, type MenuKind } from '@/lib/menuRules';
+import { ISLAND_WIDE, formatAmount, parsePrice, type MenuKind } from '@/lib/menuRules';
 import { updateDraft, useDraft, type MenuDetails } from '@/lib/menus';
 import { listProteins, type SavedProtein } from '@/lib/proteins';
 import { useLoad } from '@/lib/useLoad';
@@ -30,7 +30,8 @@ export default function MenuDetailsScreen() {
 
 function MenuDetailsForm({ kind, date }: { kind: MenuKind; date: string }) {
   const isLunch = kind === 'lunch';
-  const { details, region } = useDraft(kind);
+  const { details, regions } = useDraft(kind);
+  const region = regions[0] && regions[0] !== ISLAND_WIDE ? regions[0] : null;
 
   const [curries, setCurries] = useState(details?.curries ?? ['', '', '']);
   const [salad, setSalad] = useState(details?.salad ?? '');
@@ -56,7 +57,7 @@ function MenuDetailsForm({ kind, date }: { kind: MenuKind; date: string }) {
 
   function readProteins(): MenuDetails['proteins'] | string {
     if (!library.data) return 'Wait for the proteins to load.';
-    if (chosen.length < 2) return 'Choose 2 or 3 proteins for customers to pick from.';
+    if (chosen.length === 0) return 'Choose at least one protein.';
     const read: MenuDetails['proteins'] = [];
     for (const { id, price: text } of chosen) {
       const protein = library.data.find((p) => p.id === id);
@@ -145,7 +146,7 @@ function MenuDetailsForm({ kind, date }: { kind: MenuKind; date: string }) {
         </Section>
 
         {isLunch && (
-          <Section title="Choose 2 or 3 proteins" error={errors.proteins}>
+          <Section title="Choose one or more proteins" error={errors.proteins}>
             {library.data ? (
               <ProteinChooser proteins={library.data} chosen={chosen} onChange={setPicked} />
             ) : library.error ? (

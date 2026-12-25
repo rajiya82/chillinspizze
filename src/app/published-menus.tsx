@@ -11,10 +11,11 @@ import { SelectField } from '@/components/SelectField';
 import {
   DEFAULT_DEADLINE,
   formatDate,
+  ISLAND_WIDE,
   menuTitle,
   orNull,
   type MenuKind,
-  type Region,
+  type Area,
 } from '@/lib/menuRules';
 import { detailsOf, getFullMenu, hasDraft, setDraftKind, updateDraft } from '@/lib/menus';
 import { deleteMenu, listMenus, type ListedMenu } from '@/lib/orders';
@@ -44,8 +45,9 @@ const KINDS: { value: MenuKind | 'all'; label: string }[] = [
   { value: 'lunch', label: 'Lunch' },
   { value: 'lamprais', label: 'Lamprais' },
 ];
-const AREAS: { value: Region | 'all'; label: string }[] = [
+const AREAS: { value: Area | 'all'; label: string }[] = [
   { value: 'all', label: 'All' },
+  { value: ISLAND_WIDE, label: ISLAND_WIDE },
   ...REGIONS.map(({ name }) => ({ value: name, label: name })),
 ];
 
@@ -53,7 +55,7 @@ export default function PublishedMenusScreen() {
   const [state, setState] = useState<State>('active');
   const [day, setDay] = useState('all');
   const [kind, setKind] = useState<MenuKind | 'all'>('all');
-  const [area, setArea] = useState<Region | 'all'>('all');
+  const [area, setArea] = useState<Area | 'all'>('all');
   const [rows, setRows] = useState(PAGE);
 
   const key = [state, day, kind, area].join('|');
@@ -111,7 +113,7 @@ export default function PublishedMenusScreen() {
       if (!full) throw Object.assign(new Error('This menu was deleted.'), { code: 'P0001' });
       updateDraft(menu.kind, {
         date: null,
-        region: menu.region,
+        regions: [menu.region ?? ISLAND_WIDE],
         deadline: DEFAULT_DEADLINE,
         details: detailsOf(full, library),
       });

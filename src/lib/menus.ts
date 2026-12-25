@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { friendlyError } from '@/lib/errors';
 import type { SavedProtein } from '@/lib/proteins';
-import { DEFAULT_DEADLINE, singaporeToday, type MenuKind, type Region } from '@/lib/menuRules';
+import { DEFAULT_DEADLINE, singaporeToday, type Area, type MenuKind, type Region } from '@/lib/menuRules';
 import { database, withTimeout } from '@/lib/supabase';
 
 export type Protein = { name: string; price_cents: number; photo_path: string | null };
@@ -23,14 +23,14 @@ export type MenuDetails = {
 type Draft = {
   /** Null until the admin picks one: the next free day is used. */
   date: string | null;
-  /** Lunch only. Null until the admin picks one. */
-  region: Region | null;
+  /** Lunch only. Island-wide alone, or the same lunch for each of these regions. */
+  regions: Area[];
   /** Position in DEADLINES. */
   deadline: number;
   details: MenuDetails | null;
 };
 
-const emptyDraft: Draft = { date: null, region: null, deadline: DEFAULT_DEADLINE, details: null };
+const emptyDraft: Draft = { date: null, regions: [], deadline: DEFAULT_DEADLINE, details: null };
 
 // The unpublished menus, shared by the Publish Menu and Menu Details screens.
 let drafts: Record<MenuKind, Draft> = { lunch: emptyDraft, lamprais: emptyDraft };
@@ -79,7 +79,7 @@ export type OpenMenu = {
   id: string;
   kind: MenuKind;
   delivery_date: string;
-  /** Null for lamprais, which is delivered island-wide. */
+  /** Null when it is delivered island-wide, as lamprais always is. */
   region: Region | null;
   curries: string[] | null;
   salad: string | null;
@@ -105,13 +105,6 @@ export async function listOpenMenus(): Promise<OpenMenu[]> {
   const { data, error } = await withTimeout(openMenus().order('delivery_date'));
   if (error) throw error;
   return data as OpenMenu[];
-}
-
-/** One menu, or null once it can no longer be ordered. */
-export async function getOpenMenu(id: string): Promise<OpenMenu | null> {
-  const { data, error } = await withTimeout(openMenus().eq('id', id).maybeSingle());
-  if (error) throw error;
-  return data as OpenMenu | null;
 }
 
 export type FullMenu = OpenMenu & { meal_limit: number | null };
@@ -149,16 +142,18 @@ export function detailsOf(menu: FullMenu, library: SavedProtein[]): MenuDetails 
 type NewMenu = {
   kind: MenuKind;
   date: string;
-  /** Lunch only. */
-  region: Region | null;
+  /** Lunch only. Each region gets its own menu. Without any, the lunch is island-wide. */
+  regions: Region[];
   deadlineIso: string;
   details: MenuDetails;
 };
 
-export async function publishMenu({ kind, date, region, deadlineIso, details }: NewMenu) {
+/** Publishes one menu, or the same lunch to several regions. It is all or nothing. */
+export async function publishMenu({ kind, date, regions, deadlineIso, details }: NewMenu) {
+  const many = regions.length > 1;
   const { error } = await withTimeout(
-    database().rpc('publish_menu', {
-      kind,
+    database().rpc(many ? 'publish_lunches' : 'publish_menu', {
+      ...(many ? { regions } : { kind }),
       delivery_date: date,
       price_cents: details.priceCents,
       delivery_fee_cents: details.deliveryFeeCents,
@@ -166,7 +161,7 @@ export async function publishMenu({ kind, date, region, deadlineIso, details }: 
       meal_limit: details.mealLimit,
       photo_path: details.photoPath,
       ...(kind === 'lunch' && {
-        region,
+        ...(!many && { region: regions[0] ?? null }),
         curries: details.curries,
         salad: details.salad,
         proteins: details.proteins.map(({ name, price_cents, photo_path }) => ({ name, price_cents, photo_path })),
@@ -179,7 +174,7 @@ export async function publishMenu({ kind, date, region, deadlineIso, details }: 
 /** Turns a failed publish into a message the admin can act on. */
 export function publishErrorMessage(error: unknown): string {
   const { code } = error as { code?: string };
-  if (code === '23505') return 'A menu is already published for that day. Choose another date, or another region for lunch.';
+  if (code === '23505') return 'A menu is already published for that day, so nothing was published. Choose another date, or other regions for lunch.';
   return friendlyError(
     error,
     "We couldn't confirm that the menu was published. Check your connection and try again.",
